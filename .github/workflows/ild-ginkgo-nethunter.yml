@@ -63,6 +63,47 @@ jobs:
           grep -q "KSU_SUSFS_INLINE_HOOK" "$RUNNER_TEMP/sukisu/kernel/Kconfig" \
             || { echo "SukiSU ref ini tidak punya KSU_SUSFS_INLINE_HOOK"; exit 1; }
 
+      - name: Backport SukiSU UAPI 7 (dibutuhkan Zygisk Next baru)
+        run: |
+          base64 -d <<'B64' | gunzip > "$RUNNER_TEMP/uapi7.py"
+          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
+          B64
+          python3 -I "$RUNNER_TEMP/uapi7.py" "$RUNNER_TEMP/sukisu"
+
       - name: Add SUSFS v2.2.0 (core from Floppy, hooks from patch)
         working-directory: kernel
         run: |
