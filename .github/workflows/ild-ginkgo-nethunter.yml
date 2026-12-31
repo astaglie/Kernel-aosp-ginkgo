@@ -59,6 +59,17 @@ jobs:
           path: kernel
           fetch-depth: 1
 
+      - name: Simpan hash commit LineageOS asli (dipakai di release string)
+        working-directory: kernel
+        run: |
+          # Ditaruh di sini, sebelum step mana pun yang bisa bikin git commit baru
+          # (checkpoint di step injeksi wifi, misalnya). Kalau step Configure nanti
+          # yang ngitung "git rev-parse HEAD" sendiri, hash-nya bisa ketuker jadi hash
+          # commit checkpoint itu, bukan hash LineageOS resminya - release string
+          # kernel jadi beda dari yang ROM harapkan, dan modul vendor (wlan.ko dkk)
+          # bisa nolak load karena vermagic mismatch.
+          echo "ORIG_H=$(git rev-parse HEAD | cut -c1-12)" >> "$GITHUB_ENV"
+
       - name: Fetch SukiSU-Ultra
         run: |
           git clone https://github.com/SukiSU-Ultra/SukiSU-Ultra "$RUNNER_TEMP/sukisu"
@@ -463,6 +474,49 @@ jobs:
             patch -p1 -F3 --forward < "$p" || { echo "patch ${p##*/} gagal"; exit 1; }
           done
 
+      - name: NetHunter - internal WiFi injection (EKSPERIMEN, belum terbukti jalan)
+        if: ${{ inputs.wifi_injection_experimental }}
+        working-directory: kernel
+        run: |
+          # PINDAH KE SINI (sebelum Configure/Build): sebelumnya step ini kepasang SETELAH
+          # Build Image.gz, jadi walau cherry-pick sukses pun percuma - Image sudah terlanjur
+          # dikompilasi tanpa perubahan ini. Itu bug di urutan step, bukan soal isi patch.
+          #
+          # Patch aslinya punya Loukious (android_kernel_xiaomi_sm8150@8f0698bf, 11.848 baris,
+          # diumumkan di blog resmi Kali 2026.1). ikteach mem-portnya ke ginkgo di
+          # ikteach/ginkgo_nethunter_kernel. BELUM TERBUKTI: file substansial (wma_frame_inject.c,
+          # fix race monitor-mode) tercampur ribuan baris file "_test/_debug/_integration" yang
+          # gayanya mencurigakan dan ditemukan identik di 20+ repo kernel chipset lain yang tak
+          # nyambung. Belum pernah diuji compile ATAU inject beneran di ginkgo.
+          #
+          # Daripada susun ulang diff-nya manual dari luar (berisiko salah tempel di file 400-900
+          # baris yang nggak sempat kubaca utuh), commit ikteach ditarik langsung sebagai remote
+          # git dan ditempel dengan 'git cherry-pick' - ini sudah mencakup KEEMPAT file yang
+          # disebut (wlan_hdd_cfg80211.c, wlan_hdd_main.c, wlan_hdd_hostapd.c, wlan_hdd_ioctl.c)
+          # plus pemanggilan hdd_init_frame_injection dkk, karena itu semua satu commit yang sama.
+          # Kalau ada bagian yang bentrok, proses BERHENTI dengan jelas menyebut file mana yang
+          # bentrok - bukan dipaksa jalan dengan tebakan baris per baris.
+          #
+          # Step lwpp/sighook sebelum ini nge-patch pakai 'patch' langsung ke working tree,
+          # bukan lewat git commit - jadi git masih lihat semua itu sebagai "uncommitted".
+          # cherry-pick nolak jalan di tree yang kotor begini. Bersihin dulu:
+          rm -f $(git status --porcelain | awk '$1=="??"{print $2}' | grep '\.orig$')
+          git config user.email "ci@local"
+          git config user.name "ci"
+          git add -A
+          git commit -m "checkpoint: hasil patch NetHunter mac80211 (lwpp/sighook) sebelum injeksi internal wifi" -q
+          git remote add ikteach-ginkgo https://github.com/ikteach/ginkgo_nethunter_kernel.git
+          git fetch --depth 50 ikteach-ginkgo 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
+          if ! git cherry-pick -n 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8; then
+            echo "Cherry-pick bentrok / gak nempel bersih ke kernel_ref=${{ inputs.kernel_ref }} ini."
+            git status --porcelain | sed -n '1,40p'
+            git cherry-pick --abort
+            exit 1
+          fi
+          git diff --cached --stat
+          # Config debug tambahan (CFG80211_DEBUGFS dkk) diaktifkan di step Configure
+          # setelah ini, bukan di sini - biar satu tempat aja sama config lainnya.
+
       - name: Configure (same fragments the ROM build uses)
         working-directory: kernel
         run: |
@@ -508,11 +562,28 @@ jobs:
             for o in $NH; do grep -q "^CONFIG_$o=y" out/.config || MISS="$MISS $o"; done
             [ -z "$MISS" ] || { echo "opsi NetHunter tidak aktif:$MISS"; exit 1; }
           fi
+          if [ "${{ inputs.wifi_injection_experimental }}" = "true" ]; then
+            # Opsi tambahan yang (mungkin) dibutuhkan patch injeksi ikteach. Beda dari $NH
+            # di atas: ini TIDAK bikin build gagal kalau opsinya nggak ada di Kconfig
+            # kernel ini - fitur ini sendiri masih eksperimen/belum terbukti, jadi jangan
+            # sampai config tambahan yang sifatnya "mungkin perlu" malah mem-blokir seluruh
+            # build buat orang yang nggak pakai fitur ini pun kena imbasnya.
+            for o in CFG80211_DEBUGFS MAC80211_DEBUGFS NL80211_TESTMODE; do
+              if grep -q "^CONFIG_$o=y\|^CONFIG_$o=m" out/.config 2>/dev/null; then
+                echo "$o: sudah aktif"
+              elif scripts/config --file out/.config --enable "$o" 2>/dev/null; then
+                echo "$o: diaktifkan"
+              else
+                echo "$o: tidak ditemukan di Kconfig kernel ini, dilewati (tidak fatal)"
+              fi
+            done
+            $MK olddefconfig
+          fi
           grep -E '^(# )?CONFIG_(KSU|LOCALVERSION)[A-Z_]*[= ]' out/.config
           for o in KSU KPM KSU_SUSFS KSU_SUSFS_INLINE_HOOK KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_PATH; do
             grep -q "^CONFIG_$o=y" out/.config || { echo "CONFIG_$o tidak aktif"; exit 1; }
           done
-          H=$(git rev-parse HEAD | cut -c1-12)
+          H="$ORIG_H"
           LVC=$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"/\1/p' out/.config)
           KV=$(make -s kernelversion)
           echo "H=$H" >> "$GITHUB_ENV"
@@ -530,40 +601,6 @@ jobs:
           REL="$(cat out/include/config/kernel.release)"
           echo "kernel release: $REL"
           [ "$REL" = "$WANT_REL" ] || { echo "release mismatch: $REL vs $WANT_REL"; exit 1; }
-
-      - name: NetHunter - internal WiFi injection (EKSPERIMEN, belum terbukti jalan)
-        if: ${{ inputs.wifi_injection_experimental }}
-        working-directory: kernel
-        run: |
-          # Patch aslinya punya Loukious (android_kernel_xiaomi_sm8150@8f0698bf, 11.848 baris,
-          # diumumkan di blog resmi Kali 2026.1). ikteach mem-portnya ke ginkgo di
-          # ikteach/ginkgo_nethunter_kernel. BELUM TERBUKTI: file substansial (wma_frame_inject.c,
-          # fix race monitor-mode) tercampur ribuan baris file "_test/_debug/_integration" yang
-          # gayanya mencurigakan dan ditemukan identik di 20+ repo kernel chipset lain yang tak
-          # nyambung. Belum pernah diuji compile ATAU inject beneran di ginkgo.
-          #
-          # Daripada aku susun ulang diff-nya secara manual dari luar (berisiko salah tempel di
-          # file 400-900 baris yang nggak sempat kubaca utuh), commit ikteach ditarik langsung
-          # sebagai remote git dan ditempel dengan 'git cherry-pick', supaya konteksnya persis
-          # sama dan kalau ada bagian yang bentrok, prosesnya BERHENTI dengan jelas menyebut file
-          # mana yang bentrok - bukan dipaksa jalan dengan tebakan.
-          # Step lwpp/sighook sebelum ini nge-patch pakai 'patch' langsung ke working tree,
-          # bukan lewat git commit - jadi git masih lihat semua itu sebagai "uncommitted".
-          # cherry-pick nolak jalan di tree yang kotor begini. Bersihin dulu:
-          rm -f $(git status --porcelain | awk '$1=="??"{print $2}' | grep '\.orig$')
-          git config user.email "ci@local"
-          git config user.name "ci"
-          git add -A
-          git commit -m "checkpoint: hasil patch NetHunter mac80211 (lwpp/sighook) sebelum injeksi internal wifi" -q
-          git remote add ikteach-ginkgo https://github.com/ikteach/ginkgo_nethunter_kernel.git
-          git fetch --depth 50 ikteach-ginkgo 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
-          if ! git cherry-pick -n 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8; then
-            echo "Cherry-pick bentrok / gak nempel bersih ke kernel_ref=${{ inputs.kernel_ref }} ini."
-            git status --porcelain | sed -n '1,40p'
-            git cherry-pick --abort
-            exit 1
-          fi
-          git diff --cached --stat
 
       - name: NetHunter - driver Realtek + firmware (modul KSU)
         if: ${{ inputs.nethunter }}
