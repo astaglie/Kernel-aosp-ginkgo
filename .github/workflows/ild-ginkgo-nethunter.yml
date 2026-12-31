@@ -32,6 +32,10 @@ on:
       sukisu_ref:
         description: "Cabang SukiSU-Ultra"
         default: "builtin-new"
+      wifi_injection_experimental:
+        description: "EKSPERIMEN, BELUM TERBUKTI: tempel file frame-injection qcacld dari ikteach/ginkgo_nethunter_kernel. File-nya kompilasi, TAPI pemicunya (perubahan di wlan_hdd_cfg80211.c/main.c/hostapd.c/ioctl.c yang manggil hdd_init_frame_injection dkk) tidak ikut ditempel karena belum sempat diverifikasi aman untuk ditempel otomatis. Jadi kemungkinan besar kompilasi lolos tapi fitur tidak aktif saat runtime sampai pengait itu ditambahkan manual."
+        type: boolean
+        default: false
 
 env:
   FLOPPY_SHA: 86c833a1bbf4e8676cbed693326c01c6a707eb84
@@ -470,7 +474,7 @@ jobs:
           scripts/config --file out/.config --disable LOCALVERSION_AUTO \
             --enable KSU --enable KPM --enable KSU_SUSFS \
             --enable KSU_SUSFS_SUS_PATH --enable KSU_SUSFS_SUS_MOUNT --enable KSU_SUSFS_SUS_KSTAT \
-            --enable KSU_SUSFS_SPOOF_UNAME --enable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_SPOOF_UNAME --disable KSU_SUSFS_ENABLE_LOG --disable MODULE_SIG_FORCE \
             --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable KSU_SUSFS_OPEN_REDIRECT --enable KSU_SUSFS_SUS_MAP \
             --disable KSU_SUSFS_PRIORITY_UID_FILTER
@@ -526,6 +530,32 @@ jobs:
           REL="$(cat out/include/config/kernel.release)"
           echo "kernel release: $REL"
           [ "$REL" = "$WANT_REL" ] || { echo "release mismatch: $REL vs $WANT_REL"; exit 1; }
+
+      - name: NetHunter - internal WiFi injection (EKSPERIMEN, belum terbukti jalan)
+        if: ${{ inputs.wifi_injection_experimental }}
+        working-directory: kernel
+        run: |
+          # Patch aslinya punya Loukious (android_kernel_xiaomi_sm8150@8f0698bf, 11.848 baris,
+          # diumumkan di blog resmi Kali 2026.1). ikteach mem-portnya ke ginkgo di
+          # ikteach/ginkgo_nethunter_kernel. BELUM TERBUKTI: file substansial (wma_frame_inject.c,
+          # fix race monitor-mode) tercampur ribuan baris file "_test/_debug/_integration" yang
+          # gayanya mencurigakan dan ditemukan identik di 20+ repo kernel chipset lain yang tak
+          # nyambung. Belum pernah diuji compile ATAU inject beneran di ginkgo.
+          #
+          # Daripada aku susun ulang diff-nya secara manual dari luar (berisiko salah tempel di
+          # file 400-900 baris yang nggak sempat kubaca utuh), commit ikteach ditarik langsung
+          # sebagai remote git dan ditempel dengan 'git cherry-pick', supaya konteksnya persis
+          # sama dan kalau ada bagian yang bentrok, prosesnya BERHENTI dengan jelas menyebut file
+          # mana yang bentrok - bukan dipaksa jalan dengan tebakan.
+          git remote add ikteach-ginkgo https://github.com/ikteach/ginkgo_nethunter_kernel.git
+          git fetch --depth 50 ikteach-ginkgo 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
+          if ! git cherry-pick -n 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8; then
+            echo "Cherry-pick bentrok / gak nempel bersih ke kernel_ref=${{ inputs.kernel_ref }} ini."
+            git status --porcelain | sed -n '1,40p'
+            git cherry-pick --abort
+            exit 1
+          fi
+          git diff --cached --stat
 
       - name: NetHunter - driver Realtek + firmware (modul KSU)
         if: ${{ inputs.nethunter }}
