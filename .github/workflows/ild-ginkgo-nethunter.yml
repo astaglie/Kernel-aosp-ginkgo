@@ -547,6 +547,14 @@ jobs:
           # sebagai remote git dan ditempel dengan 'git cherry-pick', supaya konteksnya persis
           # sama dan kalau ada bagian yang bentrok, prosesnya BERHENTI dengan jelas menyebut file
           # mana yang bentrok - bukan dipaksa jalan dengan tebakan.
+          # Step lwpp/sighook sebelum ini nge-patch pakai 'patch' langsung ke working tree,
+          # bukan lewat git commit - jadi git masih lihat semua itu sebagai "uncommitted".
+          # cherry-pick nolak jalan di tree yang kotor begini. Bersihin dulu:
+          rm -f $(git status --porcelain | awk '$1=="??"{print $2}' | grep '\.orig$')
+          git config user.email "ci@local"
+          git config user.name "ci"
+          git add -A
+          git commit -m "checkpoint: hasil patch NetHunter mac80211 (lwpp/sighook) sebelum injeksi internal wifi" -q
           git remote add ikteach-ginkgo https://github.com/ikteach/ginkgo_nethunter_kernel.git
           git fetch --depth 50 ikteach-ginkgo 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
           if ! git cherry-pick -n 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8; then
