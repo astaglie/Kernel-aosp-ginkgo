@@ -479,41 +479,84 @@ jobs:
         working-directory: kernel
         run: |
           # PINDAH KE SINI (sebelum Configure/Build): sebelumnya step ini kepasang SETELAH
-          # Build Image.gz, jadi walau cherry-pick sukses pun percuma - Image sudah terlanjur
+          # Build Image.gz, jadi percuma walau nempelnya sukses - Image sudah terlanjur
           # dikompilasi tanpa perubahan ini. Itu bug di urutan step, bukan soal isi patch.
           #
-          # Patch aslinya punya Loukious (android_kernel_xiaomi_sm8150@8f0698bf, 11.848 baris,
-          # diumumkan di blog resmi Kali 2026.1). ikteach mem-portnya ke ginkgo di
-          # ikteach/ginkgo_nethunter_kernel. BELUM TERBUKTI: file substansial (wma_frame_inject.c,
-          # fix race monitor-mode) tercampur ribuan baris file "_test/_debug/_integration" yang
-          # gayanya mencurigakan dan ditemukan identik di 20+ repo kernel chipset lain yang tak
-          # nyambung. Belum pernah diuji compile ATAU inject beneran di ginkgo.
+          # GANTI PENDEKATAN (percobaan sebelumnya pakai 'git cherry-pick' GAGAL): SHA yang
+          # kupakai (ikteach/ginkgo_nethunter_kernel@6b899fb1) ternyata bukan commit kecil
+          # "nambahin injeksi wifi" - itu HEAD repo yang riwayatnya sudah tercampur commit gede
+          # lain (impor AnyKernel3, docker scripts, bahkan source arch/alpha yang nggak nyambung
+          # sama sekali ke HP ini). cherry-pick ikut narik seluruh riwayat itu, banjir conflict di
+          # file yang nggak relevan (drivers/nfc/Kconfig, MAINTAINERS, dst).
           #
-          # Daripada susun ulang diff-nya manual dari luar (berisiko salah tempel di file 400-900
-          # baris yang nggak sempat kubaca utuh), commit ikteach ditarik langsung sebagai remote
-          # git dan ditempel dengan 'git cherry-pick' - ini sudah mencakup KEEMPAT file yang
-          # disebut (wlan_hdd_cfg80211.c, wlan_hdd_main.c, wlan_hdd_hostapd.c, wlan_hdd_ioctl.c)
-          # plus pemanggilan hdd_init_frame_injection dkk, karena itu semua satu commit yang sama.
-          # Kalau ada bagian yang bentrok, proses BERHENTI dengan jelas menyebut file mana yang
-          # bentrok - bukan dipaksa jalan dengan tebakan baris per baris.
+          # Sekarang: ambil isi FILE (bukan histori commit) dari ikteach di ref itu, diff LANGSUNG
+          # lawan file kita yang sekarang, baru tempel diff-nya. Ini nggak kebawa noise riwayat,
+          # karena yang dibandingkan cuma "isi file A vs isi file A", bukan "sejarah repo A vs B".
           #
-          # Step lwpp/sighook sebelum ini nge-patch pakai 'patch' langsung ke working tree,
-          # bukan lewat git commit - jadi git masih lihat semua itu sebagai "uncommitted".
-          # cherry-pick nolak jalan di tree yang kotor begini. Bersihin dulu:
-          rm -f $(git status --porcelain | awk '$1=="??"{print $2}' | grep '\.orig$')
-          git config user.email "ci@local"
-          git config user.name "ci"
-          git add -A
-          git commit -m "checkpoint: hasil patch NetHunter mac80211 (lwpp/sighook) sebelum injeksi internal wifi" -q
-          git remote add ikteach-ginkgo https://github.com/ikteach/ginkgo_nethunter_kernel.git
-          git fetch --depth 50 ikteach-ginkgo 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
-          if ! git cherry-pick -n 6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8; then
-            echo "Cherry-pick bentrok / gak nempel bersih ke kernel_ref=${{ inputs.kernel_ref }} ini."
-            git status --porcelain | sed -n '1,40p'
-            git cherry-pick --abort
-            exit 1
-          fi
-          git diff --cached --stat
+          # Daftar file di bawah DIAMBIL PERSIS dari stat commit asli Loukious
+          # (android_kernel_xiaomi_sm8150@8f0698bf) - bukan tebakan 4 file lagi. Sengaja
+          # TIDAK menimpa seluruh folder qcacld-3.0 (saran yang sempat dipertimbangkan):
+          # satu file WAJIB (qca_vendor.h) justru ada di folder qca-wifi-host-cmn, BUKAN di
+          # qcacld-3.0 - jadi "timpa 1 folder qcacld-3.0" itu sendiri bakal kelewat file ini.
+          # File "_test/_debug/_integration" (ribuan baris boilerplate mencurigakan, lihat
+          # catatan sebelumnya) sengaja tetap dilewati.
+          B=https://raw.githubusercontent.com/ikteach/ginkgo_nethunter_kernel/6b899fb1602351819645dd1c2f5f0c3c6ebf3ba8
+          mkdir -p drivers/staging/qcacld-3.0/core/hdd/inc drivers/staging/qcacld-3.0/core/hdd/src
+
+          echo "== 1) File baru (murni tambahan, aman ditempel langsung)"
+          for f in drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_frame_inject.h \
+                   drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_frame_validate.h \
+                   drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_inject_security.h \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_frame_inject.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_frame_validate.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_inject_security.c; do
+            curl -fsSL "$B/$f" -o "$f" || { echo "gagal ambil $f"; exit 1; }
+          done
+
+          echo "== 2) File yang diubah (diff isi file, bukan histori commit)"
+          GAGAL=""
+          for f in drivers/staging/qca-wifi-host-cmn/os_if/linux/qca_vendor.h \
+                   drivers/staging/qcacld-3.0/core/dp/txrx/ol_tx.c \
+                   drivers/staging/qcacld-3.0/core/dp/txrx/ol_tx_desc.c \
+                   drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx.c \
+                   drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx_flow_control.c \
+                   drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_bcn_recv.h \
+                   drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_main.h \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_hostapd.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_ioctl.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c; do
+            [ -f "$f" ] || { echo "  $f: tidak ada di tree kita (nama/jalur beda?), skip"; continue; }
+            tf="/tmp/ikteach_$(echo "$f" | tr '/' '_')"
+            curl -fsSL "$B/$f" -o "$tf" || { echo "gagal ambil $f"; exit 1; }
+            diff -u "$f" "$tf" > "$tf.diff" || true
+            if [ ! -s "$tf.diff" ]; then
+              echo "  $f: sama persis dengan file kita, tidak ada yang perlu ditempel"
+              continue
+            fi
+            if patch -p1 -F3 --forward "$f" < "$tf.diff"; then
+              echo "  $f: tertempel"
+            else
+              echo "  $f: GAGAL tempel (file kita beda struktur dari basis ikteach)"
+              GAGAL="$GAGAL $f"
+            fi
+          done
+          [ -z "$GAGAL" ] || { echo "Berhenti - gagal tempel:$GAGAL"; exit 1; }
+          find drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn -name '*.orig' -o -name '*.rej' \
+            | grep . && { echo "ada hunk .rej, cek manual"; exit 1; } || true
+
+          echo "== 3) Kbuild + defconfig (file ini sendiri juga ada di daftar diff di atas,"
+          echo "   baris di bawah cuma jaring pengaman kalau diff-nya kosong tadi)"
+          D=drivers/staging/qcacld-3.0
+          grep -q 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT' "$D/Kbuild" || cat >> "$D/Kbuild" <<'KB'
+
+          ifeq ($(CONFIG_FEATURE_FRAME_INJECTION_SUPPORT), y)
+          HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_inject.o
+          cppflags-y += -DFEATURE_FRAME_INJECTION_SUPPORT
+          endif
+          KB
+          grep -q 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' "$D/configs/default_defconfig" \
+            || echo 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' >> "$D/configs/default_defconfig"
           # Config debug tambahan (CFG80211_DEBUGFS dkk) diaktifkan di step Configure
           # setelah ini, bukan di sini - biar satu tempat aja sama config lainnya.
 
