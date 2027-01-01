@@ -691,7 +691,14 @@ jobs:
       - name: Verify SUSFS and SukiSU are compiled in
         run: |
           strings -a kernel/out/arch/arm64/boot/Image > "$RUNNER_TEMP/image.strings"
-          grep -m1 'susfs is initialized' "$RUNNER_TEMP/image.strings" \
+          # BUKAN 'susfs is initialized' lagi - string itu dibungkus macro SUSFS_LOGI(),
+          # yang jadi kosong total saat compile kalau CONFIG_KSU_SUSFS_ENABLE_LOG dimatikan
+          # (kita matiin sendiri di step Configure demi performa). Jadi string itu emang
+          # nggak bakal pernah ada di binary walau SUSFS-nya compile sempurna - bukan tanda
+          # SUSFS gagal, tapi cek yang salah pilih target. Pakai string dari
+          # susfs_get_enabled_features() yang nggak lewat SUSFS_LOGI, jadi selalu ada
+          # selama CONFIG_KSU_SUSFS_SUS_PATH aktif (sudah diverifikasi ketat di step Configure).
+          grep -m1 'CONFIG_KSU_SUSFS_SUS_PATH' "$RUNNER_TEMP/image.strings" \
             || { echo "SUSFS tidak ikut ter-compile"; exit 1; }
           grep -m1 'KernelSU: ' "$RUNNER_TEMP/image.strings" \
             || { echo "SukiSU tidak ikut ter-compile"; exit 1; }
