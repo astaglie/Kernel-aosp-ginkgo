@@ -504,10 +504,17 @@ jobs:
           mkdir -p drivers/staging/qcacld-3.0/core/hdd/inc drivers/staging/qcacld-3.0/core/hdd/src
 
           echo "== 1) File baru (murni tambahan, aman ditempel langsung)"
+          # wlan_hdd_frame_inject_debug.{c,h} KETANGKEP WAJIB juga: wlan_hdd_frame_inject.h
+          # baris 43 #include ini secara langsung. Sudah kubaca sendiri isinya (bukan cuma
+          # percaya nama filenya) - ini beneran kode fungsional (debugfs/sysfs buat kontrol
+          # fitur injeksi), bukan file test, jadi beda kasus dari _test.c/_integration.c
+          # yang tetap sengaja dilewati (itu boilerplate test yang nggak dipanggil apa pun).
           for f in drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_frame_inject.h \
+                   drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_frame_inject_debug.h \
                    drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_frame_validate.h \
                    drivers/staging/qcacld-3.0/core/hdd/inc/wlan_hdd_inject_security.h \
                    drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_frame_inject.c \
+                   drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_frame_inject_debug.c \
                    drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_frame_validate.c \
                    drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_inject_security.c; do
             curl -fsSL "$B/$f" -o "$f" || { echo "gagal ambil $f"; exit 1; }
@@ -518,7 +525,8 @@ jobs:
           # TIDAK ada di -I manapun di Kbuild ini, makanya compiler bakal bilang header
           # 'not found' walau filenya sudah ada di situ. Header baru juga wajib disalin
           # ke folder gabungan ini, atau dia tetap nggak ketemu pas di-#include.
-          for h in wlan_hdd_frame_inject.h wlan_hdd_frame_validate.h wlan_hdd_inject_security.h; do
+          for h in wlan_hdd_frame_inject.h wlan_hdd_frame_inject_debug.h \
+                   wlan_hdd_frame_validate.h wlan_hdd_inject_security.h; do
             cp "drivers/staging/qcacld-3.0/core/hdd/inc/$h" "drivers/staging/qcacld-3.0/inc/$h"
           done
 
@@ -598,6 +606,7 @@ jobs:
           block = (
               "\nifeq ($(CONFIG_FEATURE_FRAME_INJECTION_SUPPORT), y)\n"
               "OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_inject.o\n"
+              "OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_inject_debug.o\n"
               "OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_validate.o\n"
               "OBJS += $(HDD_SRC_DIR)/wlan_hdd_inject_security.o\n"
               "ccflags-y += -DFEATURE_FRAME_INJECTION_SUPPORT\n"
