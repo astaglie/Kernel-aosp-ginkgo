@@ -554,6 +554,15 @@ jobs:
           find drivers/staging/qcacld-3.0 drivers/staging/qca-wifi-host-cmn -name '*.orig' -o -name '*.rej' \
             | grep . && { echo "ada hunk .rej, cek manual"; exit 1; } || true
 
+          # Sama kayak file baru tadi: header yang KEPATCH (bukan cuma yang baru) juga
+          # wajib disinkron ke folder inc/ flat, soalnya patch di atas nempelnya ke
+          # core/hdd/inc/ - yang nggak kebaca compiler. Tanpa ini, wlan_hdd_main.h hasil
+          # patch nggak pernah kelihatan sama wlan_hdd_frame_inject.c dkk yang butuh
+          # field/prototipe barunya - compiler tetap pakai versi lama dari inc/.
+          for h in wlan_hdd_bcn_recv.h wlan_hdd_main.h; do
+            cp "drivers/staging/qcacld-3.0/core/hdd/inc/$h" "drivers/staging/qcacld-3.0/inc/$h"
+          done
+
           echo "== 3) Kbuild + defconfig (file ini sendiri juga ada di daftar diff di atas,"
           echo "   baris di bawah cuma jaring pengaman kalau diff-nya kosong tadi)"
           D=drivers/staging/qcacld-3.0
