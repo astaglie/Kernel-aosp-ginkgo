@@ -512,6 +512,15 @@ jobs:
                    drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_inject_security.c; do
             curl -fsSL "$B/$f" -o "$f" || { echo "gagal ambil $f"; exit 1; }
           done
+          # Kbuild kernel ini pakai konvensi "flat include dir": INCS-nya nunjuk ke
+          # drivers/staging/qcacld-3.0/inc/ (satu folder gabungan berisi SALINAN semua
+          # header, bukan ke core/hdd/inc per-komponen). Folder core/hdd/inc di atas
+          # TIDAK ada di -I manapun di Kbuild ini, makanya compiler bakal bilang header
+          # 'not found' walau filenya sudah ada di situ. Header baru juga wajib disalin
+          # ke folder gabungan ini, atau dia tetap nggak ketemu pas di-#include.
+          for h in wlan_hdd_frame_inject.h wlan_hdd_frame_validate.h wlan_hdd_inject_security.h; do
+            cp "drivers/staging/qcacld-3.0/core/hdd/inc/$h" "drivers/staging/qcacld-3.0/inc/$h"
+          done
 
           echo "== 2) File yang diubah (diff isi file, bukan histori commit)"
           GAGAL=""
