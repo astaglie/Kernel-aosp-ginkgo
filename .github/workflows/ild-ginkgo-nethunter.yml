@@ -556,11 +556,22 @@ jobs:
 
           # Sama kayak file baru tadi: header yang KEPATCH (bukan cuma yang baru) juga
           # wajib disinkron ke folder inc/ flat, soalnya patch di atas nempelnya ke
-          # core/hdd/inc/ - yang nggak kebaca compiler. Tanpa ini, wlan_hdd_main.h hasil
-          # patch nggak pernah kelihatan sama wlan_hdd_frame_inject.c dkk yang butuh
-          # field/prototipe barunya - compiler tetap pakai versi lama dari inc/.
+          # core/hdd/inc/ - yang nggak kebaca compiler. TAPI: di kernel ini, header yang
+          # SUDAH ADA dari awal ternyata di-symlink/hardlink antara core/hdd/inc/ dan
+          # inc/ (kefoto dari error 'are the same file' run sebelumnya) - jadi patch yang
+          # nempel ke salah satu otomatis kelihatan di keduanya, TAPI 'cp' ke file yang
+          # sama persis itu dianggap error fatal sama cp dan bikin loop berhenti total
+          # sebelum sempat proses file berikutnya. Makanya dicek dulu pakai '-ef'
+          # (sama inode/link atau bukan) sebelum cp, dan di-skip kalau memang sama.
           for h in wlan_hdd_bcn_recv.h wlan_hdd_main.h; do
-            cp "drivers/staging/qcacld-3.0/core/hdd/inc/$h" "drivers/staging/qcacld-3.0/inc/$h"
+            src="drivers/staging/qcacld-3.0/core/hdd/inc/$h"
+            dst="drivers/staging/qcacld-3.0/inc/$h"
+            if [ "$src" -ef "$dst" ]; then
+              echo "  $h: sudah link/file yang sama, dilewati"
+            else
+              cp "$src" "$dst"
+              echo "  $h: disalin"
+            fi
           done
 
           echo "== 3) Kbuild + defconfig (file ini sendiri juga ada di daftar diff di atas,"
