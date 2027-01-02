@@ -548,13 +548,42 @@ jobs:
           echo "== 3) Kbuild + defconfig (file ini sendiri juga ada di daftar diff di atas,"
           echo "   baris di bawah cuma jaring pengaman kalau diff-nya kosong tadi)"
           D=drivers/staging/qcacld-3.0
-          grep -q 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT' "$D/Kbuild" || cat >> "$D/Kbuild" <<'KB'
-
-          ifeq ($(CONFIG_FEATURE_FRAME_INJECTION_SUPPORT), y)
-          HDD_OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_inject.o
-          cppflags-y += -DFEATURE_FRAME_INJECTION_SUPPORT
-          endif
-          KB
+          # RONDE 2 dari bug yang sama, satu lapis lebih dalam: di SEMUA repo qcacld-3.0
+          # lain yang kucek (20+, device beda-beda), baris penutup Kbuild-nya selalu:
+          #   obj-$(CONFIG_QCA_CLD_WLAN) += $(MODNAME).o
+          #   $(MODNAME)-y := $(OBJS)
+          # Baris kedua JUGA pakai ':=' - jadi walau kemarin diganti ke 'OBJS +=' (bukan
+          # HDD_OBJS lagi), kalau baris '$(MODNAME)-y := $(OBJS)' itu posisinya di ATAS
+          # tempelan kita (yang nempel di paling akhir file lewat cat >>), ya percuma
+          # lagi - OBJS sudah kepatok ke $(MODNAME)-y sebelum tambahan kita nyampe.
+          # Makanya kali ini TIDAK cat >> di akhir file lagi, tapi disisipkan PERSIS
+          # sebelum baris '$(MODNAME)-y := $(OBJS)' itu sendiri. Kalau baris itu nggak
+          # ketemu (beda konvensi), berhenti jelas - bukan nebak tempel di akhir lagi.
+          python3 - <<'PYEOF'
+          import re, sys
+          path = "drivers/staging/qcacld-3.0/Kbuild"
+          src = open(path).read()
+          if 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT' in src:
+              print("  Kbuild: sudah ada, dilewati")
+              sys.exit(0)
+          block = (
+              "\nifeq ($(CONFIG_FEATURE_FRAME_INJECTION_SUPPORT), y)\n"
+              "OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_inject.o\n"
+              "OBJS += $(HDD_SRC_DIR)/wlan_hdd_frame_validate.o\n"
+              "OBJS += $(HDD_SRC_DIR)/wlan_hdd_inject_security.o\n"
+              "ccflags-y += -DFEATURE_FRAME_INJECTION_SUPPORT\n"
+              "endif\n\n"
+          )
+          pattern = re.compile(r'^\$\(MODNAME\)-y\s*:=\s*\$\(OBJS\)\s*$', re.M)
+          m = pattern.search(src)
+          if not m:
+              print("GAGAL: baris '$(MODNAME)-y := $(OBJS)' tidak ketemu di Kbuild - "
+                    "konvensi kernel ini beda dari yang diasumsikan, cek manual.")
+              sys.exit(1)
+          new_src = src[:m.start()] + block + src[m.start():]
+          open(path, 'w').write(new_src)
+          print(f"  Kbuild: blok disisipkan sebelum baris {m.group(0)!r}")
+          PYEOF
           grep -q 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' "$D/configs/default_defconfig" \
             || echo 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' >> "$D/configs/default_defconfig"
           # Config debug tambahan (CFG80211_DEBUGFS dkk) diaktifkan di step Configure
